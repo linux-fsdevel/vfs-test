@@ -16,6 +16,8 @@ jobs:
       - uses: actions/checkout@v6
         with:
           path: ci-source
+          # The full history, to find the last commit that changed the CI.
+          fetch-depth: 0
 
       - uses: actions/create-github-app-token@v3
         id: app-token
@@ -32,6 +34,10 @@ jobs:
           set -euo pipefail
 
           PUSH_URL="https://x-access-token:${GITHUB_TOKEN}@github.com/linux-fsdevel/vfs.git"
+
+          # The workflows check out vfs-test at the last commit that changed it. The keepalive
+          # commits don't count, so that they don't touch the .ci branches.
+          VFS_TEST_REF=$(git -C "${GITHUB_WORKSPACE}/ci-source" log -1 --format=%H -- . ':(exclude).github/keepalive')
 
           git clone --no-tags --no-single-branch \
             https://git.kernel.org/pub/scm/linux/kernel/git/vfs/vfs.git \
@@ -60,13 +66,12 @@ jobs:
 
             # Remove any stale CI files, then copy fresh ones from vfs-test
             rm -rf .github ci
-            mkdir -p .github/workflows .github/scripts
+            mkdir -p .github/workflows
 
             cp -r "${GITHUB_WORKSPACE}/ci-source/.github/workflows/ci/"* .github/workflows/
-            cp -r "${GITHUB_WORKSPACE}/ci-source/.github/scripts/"* .github/scripts/
-            cp -r "${GITHUB_WORKSPACE}/ci-source/ci" ci
+            sed -i "s/VFS_TEST_REF/${VFS_TEST_REF}/" .github/workflows/test.yml
 
-            git add -f .github/workflows .github/scripts ci
+            git add -f .github/workflows
             if ! git diff --cached --quiet; then
               git commit --no-gpg-sign -m "ci: add CI infrastructure [ml2pr]"
             fi

@@ -143,7 +143,7 @@ SELFTESTS = [
 kernel(
     name = "kernel",
     box = ":kernel-build.box",
-    config = "ci/mkosi/mkosi.kernel.config",
+    config = "kernel.config",
     script = "build/kernel.sh",
     selftests = SELFTESTS,
     src = ":linux",
@@ -162,7 +162,7 @@ box_build(
 # The units and scripts that run the test suites in the guest, and the rest of its configuration.
 tree(
     name = "guest",
-    src = "ci/mkosi/mkosi.extra",
+    src = "guest",
 )
 
 # What every test run needs in the guest.

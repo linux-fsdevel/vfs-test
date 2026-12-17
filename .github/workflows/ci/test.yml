@@ -15,32 +15,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  set-matrix:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      matrix: ${{ steps.matrix.outputs.matrix }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          sparse-checkout: .github/scripts
-
-      - name: Generate matrix
-        id: matrix
-        run: python3 .github/scripts/matrix.py
-
-  build-and-test:
-    name: ${{ matrix.arch }} (${{ matrix.toolchain }}, ${{ matrix.distro }}, ${{ matrix.test_suite }})
-    if: ${{ github.repository != 'linux-fsdevel/vfs-test' }}
-    needs: set-matrix
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.set-matrix.outputs.matrix) }}
-    uses: ./.github/workflows/kernel-build-test.yml
+  # The CI itself lives in vfs-test. sync-vfs replaces VFS_TEST_REF with the vfs-test commit it
+  # copied this workflow from.
+  vfs:
+    uses: linux-fsdevel/vfs-test/.github/workflows/vfs-ci.yml@VFS_TEST_REF
     with:
-      arch: ${{ matrix.arch }}
-      toolchain: ${{ matrix.toolchain }}
-      distro: ${{ matrix.distro }}
-      runs_on: ${{ matrix.runs_on }}
-      timeout_minutes: ${{ matrix.timeout_minutes }}
-      test_suite: ${{ matrix.test_suite }}
+      vfs_test_ref: VFS_TEST_REF

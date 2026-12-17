@@ -8,6 +8,16 @@ echo "vfsci: running on ${ID} ${VERSION_ID:-unstable} ($(uname -r))"
 
 busctl call org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager SetShowStatus s no || true
 
+# Where the runs leave their logs and results. The CI binds a directory of the
+# host here, so that they outlive the VM.
+RESULTS=/var/lib/vfs-ci/results
+mkdir -p "$RESULTS"
+
+save_kernel_log() {
+	journalctl -k -b --no-pager >"$RESULTS/kernel.log" 2>&1 || true
+}
+trap save_kernel_log EXIT
+
 # Known-flaky or expected-failing tests per suite.
 XFS_EXCLUDE=""
 OVL_EXCLUDE=""

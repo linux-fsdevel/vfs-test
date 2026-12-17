@@ -13,6 +13,7 @@ export TEST_DEV=${FSDEVEL1}
 export SCRATCH_DEV=${FSDEVEL2}
 export TEST_DIR=/mnt/test
 export SCRATCH_MNT=/mnt/scratch
+export RESULT_BASE=${RESULTS}/fstests
 EOF"
 
 mkfs.xfs -f ${FSDEVEL1}

@@ -1,0 +1,132 @@
+name: vfs-ci
+
+# Builds the kernel under test and the test disks once per distribution, then boots them into each
+# test suite. The .ci branches of linux-fsdevel/vfs call this through .github/workflows/ci/test.yml.
+on:
+  workflow_call:
+    inputs:
+      vfs_test_ref:
+        description: The vfs-test commit whose tine project builds and runs the tests
+        type: string
+        required: true
+      kernel_repository:
+        description: The repository of the kernel under test, the calling one by default
+        type: string
+        default: ''
+      kernel_ref:
+        description: The ref of the kernel under test, the one the workflow runs for by default
+        type: string
+        default: ''
+
+jobs:
+  build:
+    name: build (${{ matrix.distro }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [fedora, debian]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: ${{ inputs.kernel_repository || github.repository }}
+          ref: ${{ inputs.kernel_ref }}
+          path: linux
+
+      - uses: actions/checkout@v6
+        with:
+          repository: linux-fsdevel/vfs-test
+          ref: ${{ inputs.vfs_test_ref }}
+          path: vfs-test
+
+      # Frees disk space, allows unprivileged user namespaces, and opens up /dev/kvm and
+      # /dev/vhost-vsock. Pinned to the tine commit that vfs-test/tine/tine.lock.json pins.
+      - uses: amutable/tine/.github/actions/gh-runner-setup@a6523bf0984344e8d8a333ee2806331bae686c94
+
+      # Back Buck's outputs with a large, sparse, zstd-compressed btrfs loopback so the kernel build
+      # and the images don't exhaust the runner's small root filesystem. Compression lets a 100G
+      # logical fs fit in the ~20-30G of real free space.
+      - name: Maximize build space
+        run: |
+          truncate --size=100G btrfs.raw
+          mkfs.btrfs btrfs.raw
+          mkdir -p vfs-test/buck-out
+          LOOP="$(sudo losetup --find --show --direct-io=on btrfs.raw)"
+          rm -f btrfs.raw
+          sudo mount "$LOOP" vfs-test/buck-out --options compress=zstd:1,noatime,discard=async,space_cache=v2
+          sudo chown "$(id -u):$(id -g)" vfs-test/buck-out
+
+      # The spec of a VM names its kernel and disk, so building the specs builds those.
+      - name: Build the kernel and the disks
+        working-directory: vfs-test
+        run: |
+          tine/bin/tine mount add linux "$GITHUB_WORKSPACE/linux"
+          tine/bin/tine buck build --console=simple --show-full-output \
+              "//:selftests-vm.${{ matrix.distro }}[spec]" \
+              "//:xfstests-vm.${{ matrix.distro }}[spec]" \
+              "//:ovl-fstests-vm.${{ matrix.distro }}[spec]" >specs.txt
+          python3 scripts/pack-vms.py "$GITHUB_WORKSPACE/vms" <specs.txt
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vms-${{ matrix.distro }}
+          path: vms
+          retention-days: 2
+          compression-level: 1
+
+  test:
+    name: x86_64 (gcc, ${{ matrix.distro }}, ${{ matrix.test_suite }})
+    needs: build
+    # A failed build of one distribution must not keep the other from being tested.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ matrix.timeout_minutes }}
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [fedora, debian]
+        test_suite: [selftests, xfstests, ovl-fstests]
+        include:
+          - test_suite: selftests
+            timeout_minutes: 120
+          - test_suite: xfstests
+            timeout_minutes: 360
+          - test_suite: ovl-fstests
+            timeout_minutes: 360
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: linux-fsdevel/vfs-test
+          ref: ${{ inputs.vfs_test_ref }}
+          path: vfs-test
+
+      - uses: amutable/tine/.github/actions/gh-runner-setup@a6523bf0984344e8d8a333ee2806331bae686c94
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: vms-${{ matrix.distro }}
+          path: vms
+
+      # The VM runs in tine's tools box, which only this job builds. The test unit exits the guest
+      # with 123 when the suite passes, which systemd-vmspawn passes on.
+      - name: Run ${{ matrix.test_suite }}
+        working-directory: vfs-test
+        run: |
+          rc=0
+          tine/bin/tine buck run --console=simple tine//distribution:tools.box -- \
+              python3 scripts/run-vm.py "$GITHUB_WORKSPACE/vms/${{ matrix.test_suite }}.json" \
+              "$GITHUB_WORKSPACE/results" </dev/null || rc=$?
+
+          if [ "$rc" -ne 123 ]; then
+            echo "::error::Tests failed (exit code $rc)"
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: results-${{ matrix.distro }}-${{ matrix.test_suite }}
+          path: results
+          retention-days: 14
+          if-no-files-found: ignore

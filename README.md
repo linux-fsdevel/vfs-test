@@ -2,7 +2,8 @@
 
 CI and mailing list bridge for the Linux VFS subsystem. Runs as GitHub
 Actions on the [linux-fsdevel/vfs](https://github.com/linux-fsdevel/vfs)
-mirror.
+mirror. The test images are built and booted with
+[tine](https://github.com/amutable/tine).
 
 ## Overview
 
@@ -16,17 +17,21 @@ kernel.org/vfs.git                      Patchwork (linux-fsdevel)
   vfs.fixes ┘      │                         │       │
                    ▼                         ▼       │
          GitHub linux-fsdevel/vfs                    │
-           vfs.all.ci  ◄── CI files overlaid         │
-           vfs.base.ci ◄── CI files overlaid         │
-           vfs.fixes.ci◄── CI files overlaid         │
+           vfs.all.ci  ◄── test.yml added            │
+           vfs.base.ci ◄── test.yml added            │
+           vfs.fixes.ci◄── test.yml added            │
            pw/<id>/... ◄─────────────────────────────┘
                     │
                     ▼
-              test.yml (on push)
+       test.yml (on push) ── calls vfs-ci.yml in this repository
                     │
-           ┌────────┼────────┐
-           ▼        ▼        ▼
-        selftests  xfstests  ovl-fstests
+           ┌────────┴────────┐
+           ▼                 ▼
+     build (fedora)    build (debian)
+           │                 │
+     ┌─────┼─────┐     ┌─────┼─────┐
+     ▼     ▼     ▼     ▼     ▼     ▼
+  selftests xfstests ovl-fstests (per distribution)
 ```
 
 ## Workflows
@@ -35,9 +40,11 @@ kernel.org/vfs.git                      Patchwork (linux-fsdevel)
 
 Runs once a day. Shallow-clones vfs.git from kernel.org, force-pushes the
 clean branches (vfs.all, vfs.base, vfs.fixes) to GitHub, then creates
-matching `.ci` branches with the CI files from this repository overlaid.
-Only pushes a `.ci` branch when its tree actually changes, so existing
-pw/ branches don't needlessly diverge.
+matching `.ci` branches that add `.github/workflows/ci/test.yml` from
+this repository. That workflow calls `vfs-ci.yml` of this repository at
+the last commit that changed it, so each `.ci` branch is tested with the
+CI it was synced with. Only pushes a `.ci` branch when its tree actually
+changes, so existing pw/ branches don't needlessly diverge.
 
 ### bridge.yml -- Mailing list to pull request bridge (ml2pr)
 
@@ -53,26 +60,27 @@ The bridge also:
   comparison against `vfs.base`).
 - Closes PRs that have gone stale (older than 14 days).
 
-### test.yml / kernel-build-test.yml -- Build and test matrix
+### vfs-ci.yml -- Build and test
 
-Triggered on every push to any branch except the clean mirror branches
-and `pw/**`. A Python matrix generator (.github/scripts/matrix.py)
-produces the cross-product of build configurations and test suites:
+Called by `test.yml` on every push to any branch except the clean mirror
+branches and `pw/**`, and on every pull request:
 
 | Arch   | Toolchain | Distributions  | Test suites                        |
 |--------|-----------|----------------|------------------------------------|
 | x86_64 | gcc       | Fedora, Debian | selftests, xfstests, ovl-fstests   |
 
-Each matrix entry:
-1. Checks out the CI repo and clones
-   [mkosi-kernel](https://github.com/DaanDeMeyer/mkosi-kernel).
-2. Overlays the VFS kernel config fragment and mkosi configuration.
-3. Builds the kernel and a bootable disk image with `mkosi`.
-4. Boots the image in QEMU and runs the selected test suite via a
-   dedicated systemd service unit.
+A build job per distribution builds the kernel under test, its modules
+and selftests, fstests, and the two test disks, and uploads them as an
+artifact (see `scripts/pack-vms.py`). A test job per distribution and
+test suite then boots the kernel and disk of its suite in a VM with
+`systemd-vmspawn` from tine's tools box (see `scripts/run-vm.py`). The
+guest boots straight into the systemd unit of the suite, which exits it
+with 123 when the suite passes; anything else is a failure.
 
-Exit code 123 from the guest signals success (systemd
-`SuccessActionExitStatus`); anything else is a failure.
+The test runs leave their logs, the fstests results and the kernel log
+in `/var/lib/vfs-ci/results` in the guest, which the test job binds to a
+directory of the runner and uploads as the `results-<distro>-<suite>`
+artifact.
 
 ## Test suites
 
@@ -88,72 +96,78 @@ denylisted.
 
 ### XFS fstests
 
-Runs `xfstests -g quick` on XFS using dedicated test/scratch partitions
-provisioned by mkosi's repart configuration.
+Runs `xfstests -g quick` on XFS, with the two partitions of the test disk
+labeled `fsdevel1` and `fsdevel2` as test and scratch devices.
 
 ### Overlayfs fstests
 
 Same as XFS fstests but additionally runs the `overlay/union` test
 group with `-overlay`.
 
-## mkosi configuration
+## The tine project
 
-Located under `ci/mkosi/`:
+The repository is a tine project. tine is pinned in `tine/tine.lock.json`
+and `tine/bin/tine` clones the pinned commit into `tine/tine/` on first
+use. `BUCK` declares:
 
-- **mkosi.conf.d/** -- mkosi drop-in configs copied into mkosi-kernel's
-  `mkosi.conf.d/` at build time.  `99-vfs.conf` enables selftest and
-  fstests build profiles, sets RAM/CPU limits for QEMU, and configures
-  the kernel command line.  `99-vfs-fstests.conf` activates the fstests
-  profile and maps the xfstests source tree.  `99-vfs-ovl.conf` adds an
-  `ExtraTrees` entry to install the unionmount-testsuite into the image.
-- **mkosi.kernel.config** -- Kernel config fragment enabling VFS debug
-  options (`CONFIG_DEBUG_VFS`, `CONFIG_PROVE_LOCKING`,
-  `CONFIG_XFS_DEBUG`, `CONFIG_BTRFS_DEBUG`, `CONFIG_BTRFS_ASSERT`,
-  etc.) along with a comprehensive set of filesystem, block, and
-  networking options needed by the test suites.
-- **mkosi.repart/** -- Partition layout: 10G root, 5G swap, and four 2G
-  partitions (`fsdevel1`..`fsdevel4`) used as test/scratch devices by
-  fstests.
-- **mkosi.extra/** -- Files overlaid into the image: systemd service
-  units for each test suite, test runner scripts under
-  `/usr/lib/vfs-ci/`, network configuration, and userdb entries.
+- **linux** -- the kernel under test. The directory is empty in the
+  repository: a kernel checkout is mounted over it with `tine mount`.
+- **kernel** -- builds the kernel with `kernel.config`, its modules, and
+  its selftests (`build/kernel.sh`) in a box of the image's distribution.
+- **fstests** -- builds fstests and unionmount-testsuite at the commits
+  pinned in `BUCK` (`build/fstests.sh`).
+- **base**, **fstests-base** -- the layers of the test images that don't
+  depend on the kernel under test: the packages, the files under
+  `guest/`, and for fstests its build, its users and their homes.
+- **vfs**, **vfs-fstests** -- the test disks: the kernel's modules and
+  selftests on top of `base` and `fstests-base`, a root partition and
+  the two partitions the test suites use. Building one checks that every
+  program the tests run finds its libraries (`build/check-libs.sh`).
+- **selftests-vm**, **xfstests-vm**, **ovl-fstests-vm** -- boot the
+  kernel under test with the disk of the suite, straight into the unit of
+  the suite.
+
+Each image and VM exists once per distribution, as `<name>.fedora` and
+`<name>.debian`.
 
 ## Running locally
 
+tine needs Linux 6.16 or newer with unprivileged user namespaces,
+python3, git, `/dev/kvm`, and `/dev/vhost-vsock` for the exit status of
+the VM (`modprobe vhost_vsock`). See tine's README for the details.
+
 ```
-scripts/local-test.sh <kernel-source-dir> [distro] [selftests|xfstests|ovl-fstests]
+tine/bin/tine mount add linux ~/src/linux
+tine/bin/tine buck run //:selftests-vm.fedora
+tine/bin/tine buck run //:xfstests-vm.debian
 ```
 
-Examples:
-```
-scripts/local-test.sh ~/src/linux fedora selftests
-scripts/local-test.sh ~/src/linux debian xfstests
-scripts/local-test.sh ~/src/linux fedora           # runs all suites
-```
-
-Requires `mkosi` and `b4` installed. The script clones `mkosi-kernel`
-and `xfstests` to `/tmp` on first run (override with `MKOSI_KERNEL` and
-`MKOSI_FSTESTS` environment variables).
+`buck run` builds whatever the VM needs and boots it. It exits with 123
+when the suite passes. Building the kernel again after a change to the
+kernel tree reuses everything that doesn't depend on it.
 
 ## Repository layout
 
 ```
 .github/
-  scripts/matrix.py          # CI matrix generator
   workflows/
     bridge.yml               # ml2pr scheduled workflow
-    kernel-build-test.yml    # reusable build+test job
+    keepalive.yml            # keeps the scheduled workflows enabled
     sync.yml                 # kernel.org mirror sync
-    test.yml                 # CI entry point
-ci/mkosi/
-  mkosi.conf.d/              # mkosi drop-in configs
-  mkosi.kernel.config        # kernel config fragment
-  mkosi.repart/              # disk partition definitions
-  mkosi.extra/               # files overlaid into the image
-    usr/lib/systemd/system/  # test runner service units
-    usr/lib/vfs-ci/          # test runner scripts
+    vfs-ci.yml               # build and test, called by ci/test.yml
+    ci/test.yml              # CI entry point, copied into the .ci branches
+BUCK                         # the test images and VMs
+PACKAGE                      # the distributions the images are built for
+rules.bzl                    # rules that build the kernel and fstests in boxes
+build/                       # the scripts those rules and the images run
+kernel.config                # kernel config
+guest/                       # files installed into the test images
+  usr/lib/systemd/system/    # test runner service units
+  usr/lib/vfs-ci/            # test runner scripts
 scripts/
-  local-test.sh              # run the CI locally
   ml2pr.mjs                  # mailing list to PR bridge
+  pack-vms.py                # collects the VMs of a build job
+  run-vm.py                  # boots a VM in a test job
+tine/                        # tine's pin and command
 package.json                 # npm deps (octokit for ml2pr)
 ```

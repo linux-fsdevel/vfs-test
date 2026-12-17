@@ -2,6 +2,7 @@
 Description=overlayfs fstests runner
 After=multi-user-target dev-disk-by\x2dpartlabel-fsdevel1.device dev-disk-by\x2dpartlabel-fsdevel2.device
 Requires=dev-disk-by\x2dpartlabel-fsdevel1.device dev-disk-by\x2dpartlabel-fsdevel2.device
+RequiresMountsFor=/var/lib/vfs-ci/results
 SuccessAction=exit
 SuccessActionExitStatus=123
 FailureAction=exit

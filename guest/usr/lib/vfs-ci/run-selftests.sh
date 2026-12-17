@@ -33,5 +33,5 @@ for t in "${SELFTESTS_DENYLIST[@]}"; do
 	ARGS+=(-S "$t")
 done
 
-exec > >(tee /usr/lib/kernel/selftests/output.log) 2>&1
-exec ./run_kselftest.sh "${ARGS[@]}"
+exec > >(tee "$RESULTS/selftests.log") 2>&1
+./run_kselftest.sh "${ARGS[@]}"
