@@ -38,13 +38,18 @@ kernel.org/vfs.git                      Patchwork (linux-fsdevel)
 
 ### sync.yml -- Mirror kernel.org to GitHub
 
-Runs once a day. Shallow-clones vfs.git from kernel.org, force-pushes the
-clean branches (vfs.all, vfs.base, vfs.fixes) to GitHub, then creates
+Runs once a day. Clones vfs.git from kernel.org, force-pushes the clean
+branches (vfs.all, vfs.base, vfs.fixes) to GitHub, then creates
 matching `.ci` branches that add `.github/workflows/ci/test.yml` from
 this repository. That workflow calls `vfs-ci.yml` of this repository at
 the last commit that changed it, so each `.ci` branch is tested with the
 CI it was synced with. Only pushes a `.ci` branch when its tree actually
 changes, so existing pw/ branches don't needlessly diverge.
+
+vfs.base follows mainline: it is the newest tag in Linus' tree, unless
+vfs.base on kernel.org already contains that tag. So it moves on with
+every release candidate, and pushing a newer vfs.base to kernel.org
+still takes precedence.
 
 ### bridge.yml -- Mailing list to pull request bridge (ml2pr)
 

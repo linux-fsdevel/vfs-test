@@ -48,6 +48,23 @@ jobs:
           git config user.email "ml2pr@linux-fsdevel"
           git remote add github "${PUSH_URL}"
 
+          # vfs.base follows mainline: it is the newest tag in Linus' tree,
+          # unless vfs.base on kernel.org already contains that tag.
+          MAINLINE="https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git"
+          TAG=$(git -c versionsort.suffix=-rc ls-remote --refs --tags --sort=version:refname "${MAINLINE}" |
+                cut -f2 | sed -n -E 's|^refs/tags/(v[0-9]+\.[0-9]+(-rc[0-9]+)?)$|\1|p' | tail -n 1)
+          if [ -z "${TAG}" ]; then
+            echo "::error::No mainline tag found"
+            exit 1
+          fi
+          git fetch --no-tags "${MAINLINE}" "refs/tags/${TAG}:refs/tags/${TAG}"
+          if git merge-base --is-ancestor "${TAG}" origin/vfs.base; then
+            git checkout -B vfs.base origin/vfs.base
+          else
+            echo "::notice::vfs.base on kernel.org doesn't contain ${TAG}, using ${TAG}"
+            git checkout -B vfs.base "${TAG}"
+          fi
+
           # Fetch existing .ci branches from GitHub so we can compare trees
           git fetch github \
             refs/heads/vfs.all.ci:refs/remotes/github/vfs.all.ci \
@@ -90,6 +107,6 @@ jobs:
             echo "::endgroup::"
           done
 
-          # Always push clean mirrors; only push .ci branches that changed
+          # Always push the clean branches; only push .ci branches that changed
           # shellcheck disable=SC2086
           git push --force github vfs.all vfs.base vfs.fixes ${CI_PUSH_REFS}
