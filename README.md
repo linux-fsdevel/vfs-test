@@ -56,10 +56,11 @@ still takes precedence.
 Runs every two hours. Queries the Patchwork API for patch series
 delegated to the VFS maintainer, applies them with `b4`, and opens pull
 requests on GitHub targeting `vfs.base.ci`. This triggers CI
-automatically.
+automatically. Each series is applied on `vfs.base` as it is when the
+series arrives. Open PRs are not rebased when `vfs.base` moves, so
+they are not tested again.
 
 The bridge also:
-- Rebases open `pw/` PRs when `vfs.base` moves forward.
 - Closes PRs when a newer version of the series supersedes them.
 - Closes PRs when all patches have been merged upstream (patch-id
   comparison against `vfs.base`).

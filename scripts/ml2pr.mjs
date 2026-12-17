@@ -281,47 +281,6 @@ function applySeries(series, workdir) {
   }
 }
 
-// ── PR rebase (align with current base) ─────────────────────────────
-
-function rebaseOpenPrs(prs, workdir) {
-  const pwPrs = filterPwPrs(prs);
-  if (pwPrs.length === 0) return;
-
-  const sourceTip = git(workdir, "rev-parse", `origin/${SOURCE_BRANCH}`);
-
-  for (const pr of pwPrs) {
-    const branch = pr.head.ref;
-    try {
-      try {
-        git(workdir, "merge-base", "--is-ancestor", sourceTip, `origin/${branch}`);
-        console.log(`PR #${pr.number} (${branch}) already aligned`);
-        continue;
-      } catch {
-        // not an ancestor, needs rebase
-      }
-
-      console.log(`Rebasing PR #${pr.number} (${branch}) onto ${SOURCE_BRANCH}...`);
-      git(workdir, "checkout", "-B", "rebase-tmp", `origin/${branch}`);
-
-      const mergeBase = git(workdir, "merge-base",
-        `origin/${SOURCE_BRANCH}`, "rebase-tmp");
-
-      git(workdir, "rebase", "--onto", `origin/${SOURCE_BRANCH}`,
-        mergeBase, "rebase-tmp");
-
-      git(workdir, "push", "--force", "origin",
-        `rebase-tmp:refs/heads/${branch}`);
-      console.log(`Rebased PR #${pr.number} (${branch})`);
-    } catch (err) {
-      console.warn(
-        `Rebase failed for PR #${pr.number} (${branch}): ${err.message}`);
-      try { git(workdir, "rebase", "--abort"); } catch {}
-    }
-  }
-
-  safeReset(workdir);
-}
-
 // ── PR creation (octokit) ────────────────────────────────────────────
 
 async function createPr(series, workdir) {
@@ -584,11 +543,10 @@ async function main() {
     || join(tmpdir(), "ml2pr-vfs-cache");
   cloneOrFetchBase(workdir);
 
-  // Single fetch for all pw/ branches — used by rebase and merge detection
+  // Single fetch for all pw/ branches — used by merge detection
   const hasPwRefs = fetchPwBranches(workdir);
 
   try {
-    if (hasPwRefs) rebaseOpenPrs(openPrs, workdir);
     await processNewSeries(seriesList, openPrs, workdir);
     const { refreshedPrs, closedIds } = await cleanupSuperseded(seriesList);
     await cleanupStaleAndMerged(refreshedPrs, closedIds, workdir, hasPwRefs);
