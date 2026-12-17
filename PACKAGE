@@ -1,0 +1,7 @@
+load("@tine//distribution:defs.bzl", "distribution")
+
+# The CI tests every series on Fedora and Debian.
+distribution.set_for_package({
+    "debian": {"release": "debian.testing"},
+    "fedora": {"release": "fedora.rawhide"},
+})
