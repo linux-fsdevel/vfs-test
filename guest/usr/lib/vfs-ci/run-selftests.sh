@@ -33,5 +33,9 @@ for t in "${SELFTESTS_DENYLIST[@]}"; do
 	ARGS+=(-S "$t")
 done
 
+# pidfd_test forks until it gets a recycled pid, which in the VMs of the CI
+# can take longer than kselftest's default timeout of 45 seconds.
+ARGS+=(--override-timeout 300)
+
 exec > >(tee "$RESULTS/selftests.log") 2>&1
 ./run_kselftest.sh "${ARGS[@]}"
