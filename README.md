@@ -110,6 +110,10 @@ labeled `fsdevel1` and `fsdevel2` as test and scratch devices.
 Same as XFS fstests but additionally runs the `overlay/union` test
 group with `-overlay`.
 
+Both fstests suites skip tests that are flaky or can't pass in the VMs.
+Tests that fail on mainline still run, but a run in which nothing else
+fails passes. Both lists are in `guest/usr/lib/vfs-ci/vfs-ci-lib.sh`.
+
 ## The tine project
 
 The repository is a tine project. tine is pinned in `tine/tine.lock.json`

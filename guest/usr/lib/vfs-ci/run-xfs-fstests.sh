@@ -18,4 +18,6 @@ EOF"
 
 mkfs.xfs -f ${FSDEVEL1}
 mkfs.xfs -f ${FSDEVEL2}
-./check -g quick ${XFS_EXCLUDE}
+rc=0
+./check -g quick ${XFS_EXCLUDE} || rc=$?
+fstests_status "$rc" "${XFS_KNOWN_FAILURES[@]}"

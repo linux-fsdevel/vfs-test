@@ -54,3 +54,56 @@ OVL_EXCLUDE+=" -e generic/091 \
  -e generic/263 \
  -e generic/760 \
  ${XFS_EXCLUDE}"
+
+# Tests that fail on mainline (v7.4-rc7). They still run, but a run in which
+# nothing else fails passes, so that a failed run means something new broke.
+XFS_KNOWN_FAILURES=(
+	# Stale data past EOF after an append write, shutdown and remount.
+	generic/794
+	# cp prints an extra "cannot remove" error that the expected output lacks.
+	xfs/320
+)
+OVL_KNOWN_FAILURES=(
+	# cachestat() reports no cached pages on overlayfs.
+	generic/798
+	# Reading a file whose lowerdata was removed doesn't fail with ENOENT.
+	overlay/079
+	overlay/085
+	overlay/088
+)
+
+# Returns the exit status of ./check, given as first argument, unless all
+# tests that failed are known failures, given after it.
+fstests_status() {
+	local rc=$1 log="$RESULTS/fstests/check.log" t
+	local -a lines=() failures=() unexpected=()
+	shift
+
+	if [ "$rc" -eq 0 ]; then
+		return 0
+	fi
+
+	# When ./check got through all tests its log ends with the failures and
+	# their number. Anything else failed in some other way.
+	mapfile -t lines < <(tail -n 2 "$log")
+	if [ "${#lines[@]}" -ne 2 ] ||
+	   [[ "${lines[0]}" != "Failures: "* ]] ||
+	   [[ ! "${lines[1]}" =~ ^Failed\ [0-9]+\ of\ [0-9]+\ tests$ ]] ||
+	   grep -qx 'Interrupted!' "$log"; then
+		return "$rc"
+	fi
+
+	read -r -a failures <<<"${lines[0]#Failures: }"
+	for t in "${failures[@]}"; do
+		if [[ " $* " != *" $t "* ]]; then
+			unexpected+=("$t")
+		fi
+	done
+
+	if [ "${#unexpected[@]}" -ne 0 ]; then
+		echo "vfsci: unexpected failures: ${unexpected[*]}"
+		return "$rc"
+	fi
+
+	echo "vfsci: all failures are known: ${failures[*]}"
+}

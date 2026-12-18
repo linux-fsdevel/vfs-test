@@ -18,4 +18,6 @@ EOF"
 
 mkfs.xfs -f ${FSDEVEL1}
 mkfs.xfs -f ${FSDEVEL2}
-./check -overlay -g quick -g 'overlay/union' ${OVL_EXCLUDE}
+rc=0
+./check -overlay -g quick -g 'overlay/union' ${OVL_EXCLUDE} || rc=$?
+fstests_status "$rc" "${OVL_KNOWN_FAILURES[@]}"
